@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>通話寝落ち情報ジェネレーター</title>
+    <!-- Tailwind CSSの読み込み -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts (Noto Sans JP & Inter) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- PapaParse (堅牢なCSVパース用ライブラリ) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col justify-between antialiased selection:bg-indigo-500 selection:text-white">
+
+    <!-- メインコンテナ -->
+    <main class="w-full max-w-2xl mx-auto px-4 py-8 sm:py-12 flex-grow">
+        
+        <!-- ヘッダー -->
+        <header class="mb-8 text-center sm:text-left flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-6">
+            <div>
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold tracking-wider mb-2">
+                    <span class="w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span>
+                    AUTO REPORT SYSTEM
+                </div>
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-white">通話寝落ち情報ジェネレーター</h1>
+                <p class="text-slate-400 text-sm mt-1">スプレッドシートの記録から速報テキストを自動生成します</p>
+            </div>
+            
+            <!-- 再読み込みボタン -->
+            <div class="flex items-center gap-2 self-center sm:self-auto">
+                <label class="inline-flex items-center gap-2 px-3 py-2.5 bg-slate-800/80 rounded-xl border border-slate-700 text-xs text-slate-300 cursor-pointer select-none" title="10秒ごとにスプレッドシートの更新を自動チェックします">
+                    <input type="checkbox" id="autoSyncToggle" checked onchange="toggleAutoSync()" class="rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500 cursor-pointer">
+                    <span class="flex items-center gap-1.5">
+                        <span id="autoSyncIndicator" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                        自動更新
+                    </span>
+                </label>
+                <button id="refreshBtn" onclick="fetchCSVData(false)" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-200 text-sm font-medium rounded-xl border border-slate-700 transition-all shadow-sm cursor-pointer">
+                    <svg id="refreshIcon" class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    <span>手動更新</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- ステータス・エラー表示エリア -->
+        <div id="statusBox" class="hidden mb-6 p-4 rounded-xl border text-sm flex items-center gap-3">
+            <!-- JSで動的に内容を挿入 -->
+        </div>
+
+        <!-- コントロールパネル（報数の選択） -->
+        <section class="bg-slate-800/60 backdrop-blur-sm border border-slate-700/80 rounded-2xl p-5 sm:p-6 mb-6 shadow-xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                <label for="reportSelect" class="text-sm font-semibold text-slate-300 flex items-center gap-2">
+                    <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                    </svg>
+                    表示する報告を選択
+                </label>
+                <span id="recordCount" class="text-xs text-slate-400 bg-slate-900/80 px-2.5 py-1 rounded-md border border-slate-700/50">
+                    データ読込中...
+                </span>
+            </div>
+
+            <div class="relative">
+                <select id="reportSelect" onchange="handleSelectionChange()" disabled class="w-full appearance-none bg-slate-900 border border-slate-700 text-white text-sm sm:text-base rounded-xl px-4 py-3.5 pr-10 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors disabled:opacity-50 cursor-pointer">
+                    <option value="">データを読み込んでいます...</option>
+                </select>
+                <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3.5 text-slate-400">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </div>
+            </div>
+
+            <!-- 発表日時の設定エリア -->
+            <div class="mt-5 pt-5 border-t border-slate-700/60">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                    <label class="text-sm font-semibold text-slate-300 flex items-center gap-2">
+                        <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        発表日時の設定
+                    </label>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="setNowPublishDateTime()" class="text-xs bg-slate-700/80 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-600 transition-colors cursor-pointer">
+                            現在時刻をセット
+                        </button>
+                        <button type="button" onclick="syncRecordPublishDateTime()" class="text-xs bg-slate-700/80 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-600 transition-colors cursor-pointer">
+                            確認日時と同じにする
+                        </button>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="publishDate" class="block text-xs text-slate-400 mb-1">発表日</label>
+                        <input type="date" id="publishDate" onchange="handleSelectionChange()" class="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors [color-scheme:dark]">
+                    </div>
+                    <div>
+                        <label for="publishTime" class="block text-xs text-slate-400 mb-1">発表時刻</label>
+                        <input type="time" id="publishTime" onchange="handleSelectionChange()" class="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors [color-scheme:dark]">
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- プレビュー＆コピーエリア -->
+        <section class="bg-slate-800/60 backdrop-blur-sm border border-slate-700/80 rounded-2xl p-5 sm:p-6 shadow-xl">
+            <div class="flex items-center justify-between mb-3">
+                <span class="text-sm font-semibold text-slate-300 flex items-center gap-2">
+                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
+                    </svg>
+                    生成テキスト（編集可能）
+                </span>
+                <span class="text-xs text-slate-400">そのままコピーしてSNS等に貼り付けられます</span>
+            </div>
+
+            <!-- テキストエリア -->
+            <div class="relative mb-5">
+                <textarea id="outputText" rows="10" readonly placeholder="ここにフォーマット済みのテキストが表示されます..." class="w-full bg-slate-950/90 border border-slate-700/90 rounded-xl p-4 text-slate-100 text-sm sm:text-base leading-relaxed font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y transition-all"></textarea>
+            </div>
+
+            <!-- アクションボタン -->
+            <div class="flex flex-col sm:flex-row gap-3">
+                <button id="copyBtn" onclick="copyToClipboard()" disabled class="flex-1 inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 disabled:bg-slate-700 disabled:text-slate-500 text-white font-semibold py-3.5 px-6 rounded-xl shadow-lg shadow-indigo-600/20 transition-all cursor-pointer disabled:cursor-not-allowed">
+                    <svg id="copyIcon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"></path>
+                    </svg>
+                    <span id="copyBtnText">テキストをコピー</span>
+                </button>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- トースト通知（コピー完了時などに表示） -->
+    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none z-50">
+        <div class="bg-emerald-600 text-white px-5 py-3 rounded-full shadow-2xl flex items-center gap-2.5 text-sm font-medium border border-emerald-400/30">
+            <svg class="w-5 h-5 text-emerald-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+            </svg>
+            <span id="toastText">クリップボードにコピーしました！</span>
+        </div>
+    </div>
+
+    <!-- フッター -->
+    <footer class="text-center py-6 text-slate-500 text-xs border-t border-slate-800/60">
+        <p>Google Spreadsheet CSV Data Sync</p>
+    </footer>
+
+    <script>
+        // 指定されたGoogleスプレッドシートのCSV公開URL
+        const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTwm6eIQOKMElAznn3Zz4agHGiM5ywWJCFZILbsVdZI_XRvSuM-sSW8uX_6ECschnd7UgaWw31GDbxp/pub?output=csv';
+        
+        // パースしたデータ配列を保持する変数
+        let parsedRecords = [];
+        // 前回取得したデータのシグネチャ（差分検知用）
+        let lastDataSignature = '';
+        // 自動更新タイマーID
+        let autoSyncTimer = null;
+        const AUTO_SYNC_INTERVAL_MS = 10000; // 10秒ごとに確認
+
+        // ページ読み込み時に現在時刻を初期セットし、データを自動取得
+        window.addEventListener('DOMContentLoaded', () => {
+            setNowPublishDateTime(false);
+            fetchCSVData(false);
+            startAutoSync();
+        });
+
+        /**
+         * 自動更新のON/OFF切り替え
+         */
+        function toggleAutoSync() {
+            const isChecked = document.getElementById('autoSyncToggle').checked;
+            const indicator = document.getElementById('autoSyncIndicator');
+            if (isChecked) {
+                indicator.classList.remove('bg-slate-500');
+                indicator.classList.add('bg-emerald-400', 'animate-pulse');
+                startAutoSync();
+                fetchCSVData(true);
+            } else {
+                indicator.classList.remove('bg-emerald-400', 'animate-pulse');
+                indicator.classList.add('bg-slate-500');
+                stopAutoSync();
+            }
+        }
+
+        function startAutoSync() {
+            stopAutoSync();
+            autoSyncTimer = setInterval(() => {
+                // バックグラウンドで静かに更新チェック
+                fetchCSVData(true);
+            }, AUTO_SYNC_INTERVAL_MS);
+        }
+
+        function stopAutoSync() {
+            if (autoSyncTimer) {
+                clearInterval(autoSyncTimer);
+                autoSyncTimer = null;
+            }
+        }
+
+        /**
+         * GoogleスプレッドシートのCSVを取得し、PapaParseでパースする
+         * @param {boolean} isBackground - 自動ポーリングによるバックグラウンド取得かどうか
+         */
+        async function fetchCSVData(isBackground = false) {
+            const refreshIcon = document.getElementById('refreshIcon');
+            const recordCountEl = document.getElementById('recordCount');
+            
+            if (!isBackground) {
+                refreshIcon.classList.add('animate-spin');
+                recordCountEl.textContent = 'データ読込中...';
+                showStatus('loading', 'スプレッドシートから最新データを取得しています...');
+            }
+
+            try {
+                // キャッシュ回避用のタイムスタンプを付与して取得
+                const cacheBuster = `&t=${Date.now()}`;
+                const response = await fetch(CSV_URL + cacheBuster, { cache: 'no-store' });
+                if (!response.ok) {
+                    throw new Error(`HTTPエラー: ${response.status}`);
+                }
+                const csvText = await response.text();
+
+                Papa.parse(csvText, {
+                    skipEmptyLines: true,
+                    complete: function(results) {
+                        processParsedData(results.data, isBackground);
+                        if (!isBackground) refreshIcon.classList.remove('animate-spin');
+                    },
+                    error: function(err) {
+                        console.error('CSV Parse Error:', err);
+                        if (!isBackground) {
+                            showStatus('error', 'CSVデータの解析に失敗しました。');
+                            refreshIcon.classList.remove('animate-spin');
+                        }
+                    }
+                });
+            } catch (error) {
+                console.error('Fetch Error:', error);
+                if (!isBackground) {
+                    showStatus('error', 'データの取得に失敗しました。ネットワーク状況やスプレッドシートの公開設定をご確認ください。');
+                    recordCountEl.textContent = '取得エラー';
+                    refreshIcon.classList.remove('animate-spin');
+                }
+            }
+        }
+        function processParsedData(rows, isBackground = false) {
+            const selectEl = document.getElementById('reportSelect');
+            const copyBtn = document.getElementById('copyBtn');
+            const outputText = document.getElementById('outputText');
+            const recordCountEl = document.getElementById('recordCount');
+
+            if (!rows || rows.length <= 2) {
+                if (!isBackground) {
+                    showStatus('error', '表示可能なデータが見つかりませんでした。');
+                    recordCountEl.textContent = '0件';
+                }
+                return;
+            }
+
+            // 1行目（インデックス0：ヘッダー）と2行目（インデックス1）を除外し、3行目以降から有効なデータを抽出
+            const validRows = rows.slice(2).filter(row => {
+                if (!row || row.length < 3) return false;
+                const person = (row[1] || '').trim();
+                const reportNum = (row[2] || '').trim();
+                // 寝落ちした人(B列)または第XX報(C列)に入力がある行のみ反映
+                return person !== '' || reportNum !== '';
+            });
+
+            if (validRows.length === 0) {
+                if (!isBackground) {
+                    showStatus('error', '有効なデータ行が見つかりませんでした。');
+                    recordCountEl.textContent = '0件';
+                }
+                return;
+            }
+
+            // 同じ「第XX報」の回答をグループ化（上から順＝最初に送信された回答を優先）
+            const groupedMap = new Map();
+            validRows.forEach((row, idx) => {
+                const rawReportNum = (row[2] || '').trim();
+                
+                // 「第XX報」の表記ゆれを統一（「1」も「第1報」も同じグループとして扱う）
+                let normalizedReportLabel = rawReportNum;
+                if (normalizedReportLabel) {
+                    if (!normalizedReportLabel.startsWith('第')) normalizedReportLabel = '第' + normalizedReportLabel;
+                    if (!normalizedReportLabel.endsWith('報')) normalizedReportLabel = normalizedReportLabel + '報';
+                }
+
+                // 報数が空欄の場合は個別レコードとして扱う
+                const groupKey = normalizedReportLabel || `__unnumbered_${idx}`;
+                const situation = (row[5] || '').trim();
+
+                if (!groupedMap.has(groupKey)) {
+                    // 最初に送信された回答から基本情報（寝落ちした人・日時・場所）を確定
+                    groupedMap.set(groupKey, {
+                        groupKey: groupKey,
+                        reportLabel: normalizedReportLabel || '第XX報',
+                        hasReportNum: Boolean(normalizedReportLabel),
+                        person: (row[1] || '不明').trim(),
+                        dateStr: (row[3] || 'XXXX年XX月XX日').trim(),
+                        place: (row[4] || '不明').trim(),
+                        timeStr: (row[6] || 'XX:XX').trim(),
+                        situations: situation ? [situation] : []
+                    });
+                } else {
+                    // 2つ目以降の回答は「現場の状況」のみ追加（空欄は除外）
+                    const existing = groupedMap.get(groupKey);
+                    if (situation) {
+                        existing.situations.push(situation);
+                    }
+                }
+            });
+
+            // 最新の報告が一番上に来るように逆順にして保持
+            const newRecords = Array.from(groupedMap.values()).reverse();
+            const newSignature = JSON.stringify(newRecords);
+
+            // バックグラウンド更新時、データに変化がなければ画面を書き換えない（編集中のテキスト保護）
+            if (isBackground && newSignature === lastDataSignature) {
+                return;
+            }
+
+            // 変化があったかどうかの判定
+            const hadPreviousData = lastDataSignature !== '';
+            const prevTopKey = parsedRecords.length > 0 ? parsedRecords[0].groupKey : null;
+            const prevSelectedKey = (!isNaN(parseInt(selectEl.value, 10)) && parsedRecords[parseInt(selectEl.value, 10)])
+                ? parsedRecords[parseInt(selectEl.value, 10)].groupKey
+                : null;
+
+            lastDataSignature = newSignature;
+            parsedRecords = newRecords;
+
+            // セレクトボックスの選択肢を生成
+            selectEl.innerHTML = '';
+            parsedRecords.forEach((record, index) => {
+                const displayReportNum = record.hasReportNum ? record.reportLabel : `記録 #${parsedRecords.length - index}`;
+                const latestBadge = index === 0 ? '【最新】' : '';
+                const countBadge = record.situations.length > 1 ? ` [${record.situations.length}件の証言]` : '';
+
+                const option = document.createElement('option');
+                option.value = index;
+                option.textContent = `${latestBadge}${displayReportNum} - ${record.person} (${record.dateStr})${countBadge}`;
+                selectEl.appendChild(option);
+            });
+
+            // UIの有効化
+            selectEl.disabled = false;
+            copyBtn.disabled = false;
+            outputText.removeAttribute('readonly');
+            recordCountEl.textContent = `全 ${parsedRecords.length} 件の報告`;
+            showStatus('none');
+
+            // 選択状態の決定：
+            // 1. 新しい報（一番上の報告）が追加された場合は自動的に最新の報告へ切り替え＆現在時刻を更新
+            // 2. 同じ報への追記（証言追加など）の場合は選択していた報告を維持して内容を最新化
+            let targetIndex = 0;
+            const isNewReportAdded = hadPreviousData && parsedRecords[0].groupKey !== prevTopKey;
+
+            if (isNewReportAdded) {
+                targetIndex = 0;
+                setNowPublishDateTime(false);
+                showToast(`新しい報告（${parsedRecords[0].reportLabel}）を受信しました！`);
+            } else if (hadPreviousData && prevSelectedKey) {
+                const foundIdx = parsedRecords.findIndex(r => r.groupKey === prevSelectedKey);
+                targetIndex = foundIdx !== -1 ? foundIdx : 0;
+                if (isBackground) {
+                    showToast('新しい証言・更新を反映しました！');
+                }
+            }
+
+            selectEl.value = targetIndex;
+            generateFormattedText(parsedRecords[targetIndex]);
+        }
+
+        /**
+         * ステータス表示ボックスの制御
+         */
+        function showStatus(type, message = '') {
+            const statusBox = document.getElementById('statusBox');
+            if (type === 'none') {
+                statusBox.classList.add('hidden');
+                return;
+            }
+
+            statusBox.classList.remove('hidden', 'bg-red-500/10', 'border-red-500/30', 'text-red-300', 'bg-indigo-500/10', 'border-indigo-500/30', 'text-indigo-300');
+
+            if (type === 'error') {
+                statusBox.classList.add('bg-red-500/10', 'border-red-500/30', 'text-red-300');
+                statusBox.innerHTML = `
+                    <svg class="w-5 h-5 text-red-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <span>${message}</span>
+                `;
+            } else if (type === 'loading') {
+                statusBox.classList.add('bg-indigo-500/10', 'border-indigo-500/30', 'text-indigo-300');
+                statusBox.innerHTML = `
+                    <svg class="w-5 h-5 text-indigo-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span>${message}</span>
+                `;
+            }
+        }
+
+        /**
+         * 発表日時に現在時刻をセットする
+         */
+        function setNowPublishDateTime(shouldUpdateText = true) {
+            const now = new Date();
+            const yyyy = now.getFullYear();
+            const mm = String(now.getMonth() + 1).padStart(2, '0');
+            const dd = String(now.getDate()).padStart(2, '0');
+            const hh = String(now.getHours()).padStart(2, '0');
+            const min = String(now.getMinutes()).padStart(2, '0');
+
+            document.getElementById('publishDate').value = `${yyyy}-${mm}-${dd}`;
+            document.getElementById('publishTime').value = `${hh}:${min}`;
+
+            if (shouldUpdateText) {
+                handleSelectionChange();
+            }
+        }
+
+        /**
+         * 選択中のレコードの確認日時（D列・G列）を発表日時に反映する
+         */
+        function syncRecordPublishDateTime() {
+            const selectEl = document.getElementById('reportSelect');
+            const selectedIndex = parseInt(selectEl.value, 10);
+            if (isNaN(selectedIndex) || !parsedRecords[selectedIndex]) return;
+
+            const record = parsedRecords[selectedIndex];
+            const dateStr = record.dateStr;
+            const timeStr = record.timeStr;
+
+            // 日付文字列 (例: 2026年12月4日 や 2026/12/04) から YYYY-MM-DD を抽出
+            const dateMatch = dateStr.match(/(\d{4})[年\/\-](\d{1,2})[月\/\-](\d{1,2})/);
+            if (dateMatch) {
+                const yyyy = dateMatch[1];
+                const mm = dateMatch[2].padStart(2, '0');
+                const dd = dateMatch[3].padStart(2, '0');
+                document.getElementById('publishDate').value = `${yyyy}-${mm}-${dd}`;
+            }
+
+            // 時刻文字列 (例: 0:30:00 や 00:30) から HH:MM を抽出
+            const timeMatch = timeStr.match(/(\d{1,2}):(\d{2})/);
+            if (timeMatch) {
+                const hh = timeMatch[1].padStart(2, '0');
+                const min = timeMatch[2].padStart(2, '0');
+                document.getElementById('publishTime').value = `${hh}:${min}`;
+            }
+
+            handleSelectionChange();
+        }
+
+        /**
+         * セレクトボックス変更時のハンドラ
+         */
+        function handleSelectionChange() {
+            const selectEl = document.getElementById('reportSelect');
+            const selectedIndex = parseInt(selectEl.value, 10);
+            if (!isNaN(selectedIndex) && parsedRecords[selectedIndex]) {
+                generateFormattedText(parsedRecords[selectedIndex]);
+            }
+        }
+
+        /**
+         * 指定されたフォーマットに従ってテキストを生成し、テキストエリアに表示する
+         */
+        function generateFormattedText(record) {
+            // アプリ内で設定された発表日時を取得してフォーマット
+            const pubDateVal = document.getElementById('publishDate').value;
+            const pubTimeVal = document.getElementById('publishTime').value;
+
+            let formattedPubDate = 'XXXX年XX月XX日';
+            if (pubDateVal) {
+                const [y, m, d] = pubDateVal.split('-');
+                formattedPubDate = `${y}年${m}月${d}日`;
+            }
+            const formattedPubTime = pubTimeVal || 'XX:XX';
+
+            // 現場の状況を「〇〇」形式で改行結合（複数ある場合はすべて列挙）
+            const situationsText = record.situations.length > 0
+                ? record.situations.map(s => `「${s}」`).join('\n')
+                : '「特記事項なし」';
+
+            // フォーマットの組み立て
+            const formatted = `【通話寝落ちに関する情報　${record.reportLabel}（${formattedPubDate} ${formattedPubTime}発表）】
+${record.dateStr} ${record.timeStr}ごろ、通話で寝落ちが確認されました。
+
+寝落ちした人: ${record.person}
+場所: ${record.place}
+
+■ 現場の状況
+${situationsText}`;
+
+            document.getElementById('outputText').value = formatted;
+        }
+
+        /**
+         * テキストエリアの内容をクリップボードにコピーする関数
+         */
+        function copyToClipboard() {
+            const textarea = document.getElementById('outputText');
+            if (!textarea.value) return;
+
+            // テキストを選択してコピー実行（iframe環境でも確実に動作するexecCommandを使用）
+            textarea.select();
+            textarea.setSelectionRange(0, 99999); // モバイル端末対応
+
+            try {
+                const successful = document.execCommand('copy');
+                if (successful) {
+                    showToast('クリップボードにコピーしました！');
+                    animateCopyButton();
+                } else {
+                    showStatus('error', 'コピーに失敗しました。手動でテキストを選択してコピーしてください。');
+                }
+            } catch (err) {
+                console.error('Copy failed:', err);
+                showStatus('error', 'コピー機能にアクセスできませんでした。');
+            }
+            
+            // 選択状態を解除（見た目をスッキリさせるため）
+            window.getSelection().removeAllRanges();
+        }
+
+        /**
+         * トースト通知アニメーション
+         */
+        function showToast(message = 'クリップボードにコピーしました！') {
+            const toast = document.getElementById('toast');
+            const toastText = document.getElementById('toastText');
+            if (toastText) toastText.textContent = message;
+
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            toast.classList.add('translate-y-0', 'opacity-100');
+
+            // 3秒後に非表示に戻す
+            clearTimeout(window.toastTimeout);
+            window.toastTimeout = setTimeout(() => {
+                toast.classList.remove('translate-y-0', 'opacity-100');
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+
+        /**
+         * コピーボタンの一時的なフィードバック変更
+         */
+        function animateCopyButton() {
+            const btn = document.getElementById('copyBtn');
+            const btnText = document.getElementById('copyBtnText');
+            const originalText = 'テキストをコピー';
+
+            btn.classList.remove('bg-indigo-600', 'hover:bg-indigo-500');
+            btn.classList.add('bg-emerald-600', 'hover:bg-emerald-500');
+            btnText.textContent = 'コピー完了！';
+
+            clearTimeout(window.btnTimeout);
+            window.btnTimeout = setTimeout(() => {
+                btn.classList.remove('bg-emerald-600', 'hover:bg-emerald-500');
+                btn.classList.add('bg-indigo-600', 'hover:bg-indigo-500');
+                btnText.textContent = originalText;
+            }, 2000);
+        }
+    </script>
+</body>
+</html>
