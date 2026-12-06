@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>寝落ち報告</title>
+    <!-- Tailwind CSSの読み込み -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts (Noto Sans JP & Inter) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- PapaParse (堅牢なCSVパース用ライブラリ) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col justify-between antialiased selection:bg-indigo-500 selection:text-white">
+
+    <!-- トップナビゲーションバー -->
+    <header class="w-full bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-30">
+        <div class="w-full max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <!-- 左上: タイトル & 通知バッジ -->
+            <div class="flex items-center gap-3">
+                <!-- アイコン部分にバッジを重ねるため relative を追加 -->
+                <div class="relative w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path>
+                    </svg>
+                    <!-- 通知バッジ -->
+                    <span id="headerBadge" class="hidden absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full border-2 border-slate-900 shadow-sm leading-none pt-0.5">1</span>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">寝落ち報告</h1>
+                        <span class="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-[10px] font-semibold tracking-wider">
+                            <span class="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse"></span>
+                            LIVE
+                        </span>
+                    </div>
+                    <p class="text-slate-400 text-xs">スプレッドシートの記録から速報テキストを自動生成</p>
+                </div>
+            </div>
+
+            <!-- 右上: 通知許可・自動更新・手動更新ボタン -->
+            <div class="flex items-center gap-2.5 self-end sm:self-auto">
+                <!-- 通知許可ボタン -->
+                <button id="notifyBtn" onclick="requestNotificationPermission()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs sm:text-sm rounded-xl border border-slate-700 transition-all shadow-sm cursor-pointer" title="デスクトップ通知を有効にします（HTTPSまたはlocalhost環境が必要です）">
+                    <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path>
+                    </svg>
+                    <span id="notifyBtnText" class="hidden sm:inline">通知を許可</span>
+                </button>
+
+                <label class="inline-flex items-center gap-2 px-3 py-2 bg-slate-800/90 hover:bg-slate-800 rounded-xl border border-slate-700 text-xs text-slate-300 cursor-pointer select-none transition-colors" title="10秒ごとにスプレッドシートの更新を自動チェックします">
+                    <input type="checkbox" id="autoSyncToggle" checked onchange="toggleAutoSync()" class="rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500 cursor-pointer">
+                    <span class="flex items-center gap-1.5 font-medium">
+                        <span id="autoSyncIndicator" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                        自動更新
+                    </span>
+                </label>
+                <button id="refreshBtn" onclick="fetchCSVData(false)" class="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-200 text-xs sm:text-sm font-medium rounded-xl border border-slate-700 transition-all shadow-sm cursor-pointer">
+                    <svg id="refreshIcon" class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    <span>手動更新</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- メインコンテナ -->
+    <main class="w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 flex-grow flex flex-col">
+        
+        <!-- ステータス・エラー表示エリア -->
+        <div id="statusBox" class="hidden mb-5 p-4 rounded-xl border text-sm flex items-center gap-3"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-grow items-start">
+            
+            <!-- 左側: 表示する報告選択リスト -->
+            <aside class="lg:col-span-4 xl:col-span-3 bg-slate-800/60 backdrop-blur-sm border border-slate-700/80 rounded-2xl p-4 shadow-xl flex flex-col lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)]">
+                <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-700/70 shrink-0">
+                    <h2 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                        <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path>
+                        </svg>
+                        表示する報告を選択
+                    </h2>
+                    <span id="recordCount" class="text-xs text-slate-400 bg-slate-900/90 px-2.5 py-0.5 rounded-md border border-slate-700/60">読込中...</span>
+                </div>
+                <div id="reportList" class="space-y-2 overflow-y-auto pr-1 max-h-64 lg:max-h-none flex-grow">
+                    <div class="text-xs text-slate-400 text-center py-8">データを読み込んでいます...</div>
+                </div>
+            </aside>
+
+            <!-- 真ん中〜右側 -->
+            <div class="lg:col-span-8 xl:col-span-9 flex flex-col gap-5">
+                
+                <!-- 1. 設定 -->
+                <section class="bg-slate-800/60 backdrop-blur-sm border border-slate-700/80 rounded-2xl p-5 shadow-xl">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3.5">
+                        <h2 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                            <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                            </svg>
+                            発表日時の設定
+                        </h2>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" onclick="setNowPublishDateTime()" class="text-xs bg-slate-700/80 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-600 transition-colors cursor-pointer">現在時刻をセット</button>
+                            <button type="button" onclick="syncRecordPublishDateTime()" class="text-xs bg-slate-700/80 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-600 transition-colors cursor-pointer">確認日時と同じにする</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label for="publishDate" class="block text-xs text-slate-400 mb-1">発表日</label>
+                            <input type="date" id="publishDate" onchange="updateCurrentOutput()" class="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors [color-scheme:dark]">
+                        </div>
+                        <div>
+                            <label for="publishTime" class="block text-xs text-slate-400 mb-1">発表時刻</label>
+                            <input type="time" id="publishTime" onchange="updateCurrentOutput()" class="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors [color-scheme:dark]">
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. 生成テキスト ＋ 3. テキストコピーボタン -->
+                <section class="bg-slate-800/60 backdrop-blur-sm border border-slate-700/80 rounded-2xl p-5 shadow-xl flex flex-col">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                            <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
+                            </svg>
+                            生成テキスト（編集可能）
+                        </span>
+                        <span class="text-xs text-slate-400 hidden sm:inline">そのままコピーしてSNS等に貼り付けられます</span>
+                    </div>
+                    <div class="relative mb-4">
+                        <textarea id="outputText" rows="12" readonly placeholder="左側のリストから報告を選択すると、ここにフォーマット済みのテキストが表示されます..." class="w-full bg-slate-950/90 border border-slate-700/90 rounded-xl p-4 text-slate-100 text-sm sm:text-base leading-relaxed font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y transition-all"></textarea>
+                    </div>
+                    <div>
+                        <button id="copyBtn" onclick="copyToClipboard()" disabled class="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 disabled:bg-slate-700 disabled:text-slate-500 text-white font-semibold py-3.5 px-6 rounded-xl shadow-lg shadow-indigo-600/20 transition-all cursor-pointer disabled:cursor-not-allowed">
+                            <svg id="copyIcon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"></path>
+                            </svg>
+                            <span id="copyBtnText">テキストをコピー</span>
+                        </button>
+                    </div>
+                </section>
+
+            </div>
+        </div>
+
+    </main>
+
+    <!-- トースト通知 -->
+    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none z-50">
+        <div class="bg-emerald-600 text-white px-5 py-3 rounded-full shadow-2xl flex items-center gap-2.5 text-sm font-medium border border-emerald-400/30">
+            <svg class="w-5 h-5 text-emerald-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+            </svg>
+            <span id="toastText">クリップボードにコピーしました！</span>
+        </div>
+    </div>
+
+    <!-- フッター -->
+    <footer class="text-center py-6 text-slate-500 text-xs border-t border-slate-800/60">
+        <p>Google Spreadsheet CSV Data Sync</p>
+    </footer>
+
+    <script>
+        // 指定されたGoogleスプレッドシートのCSV公開URL
+        const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTwm6eIQOKMElAznn3Zz4agHGiM5ywWJCFZILbsVdZI_XRvSuM-sSW8uX_6ECschnd7UgaWw31GDbxp/pub?output=csv';
+        
+        let parsedRecords = [];
+        let selectedRecordIndex = 0;
+        let lastDataSignature = '';
+        let autoSyncTimer = null;
+        const AUTO_SYNC_INTERVAL_MS = 10000;
+        
+        // 通知関連の変数
+        let unreadCount = 0;
+        let hasNotificationPermission = false;
+
+        // ページ読み込み時の初期化
+        window.addEventListener('DOMContentLoaded', () => {
+            setNowPublishDateTime(false);
+            fetchCSVData(false);
+            startAutoSync();
+            checkNotificationStatus();
+        });
+
+        /**
+         * 通知機能の初期設定と状態確認
+         */
+        function checkNotificationStatus() {
+            const notifyBtn = document.getElementById('notifyBtn');
+            if (!('Notification' in window)) {
+                // 非対応ブラウザの場合
+                if (notifyBtn) {
+                    notifyBtn.style.display = 'none';
+                }
+                return;
+            }
+
+            if (Notification.permission === 'granted') {
+                hasNotificationPermission = true;
+                updateNotifyBtnUI();
+            } else if (Notification.permission === 'denied') {
+                hasNotificationPermission = false;
+                updateNotifyBtnUI();
+            }
+        }
+
+        /**
+         * 通知の許可をリクエストする
+         */
+        async function requestNotificationPermission() {
+            if (!('Notification' in window)) {
+                showToast('このブラウザは通知機能をサポートしていません。');
+                return;
+            }
+            try {
+                const permission = await Notification.requestPermission();
+                if (permission === 'granted') {
+                    hasNotificationPermission = true;
+                    updateNotifyBtnUI();
+                    showToast('デスクトップ通知を有効にしました！');
+                    // テスト通知
+                    new Notification('通知が有効になりました', {
+                        body: '新しい寝落ち報告が来たらここに通知が表示されます。',
+                        icon: 'https://cdn-icons-png.flaticon.com/512/3256/3256013.png' // ダミーアイコン
+                    });
+                } else {
+                    showToast('通知がブロックされました。ブラウザの設定を確認してください。');
+                }
+            } catch (err) {
+                console.error(err);
+                showToast('通知の許可中にエラーが発生しました。※HTTPS環境でのみ動作します。');
+            }
+        }
+
+        /**
+         * 通知ボタンのUI更新
+         */
+        function updateNotifyBtnUI() {
+            const btn = document.getElementById('notifyBtn');
+            const text = document.getElementById('notifyBtnText');
+            if (!btn || !text) return;
+
+            if (hasNotificationPermission) {
+                btn.classList.add('opacity-50', 'cursor-not-allowed');
+                btn.disabled = true;
+                text.textContent = '通知ON';
+            } else {
+                btn.classList.remove('opacity-50', 'cursor-not-allowed');
+                btn.disabled = false;
+                text.textContent = '通知を許可';
+            }
+        }
+
+        /**
+         * ヘッダーの通知バッジ、タブのタイトル、ファビコンを更新する
+         */
+        function updateNotificationBadge() {
+            const badge = document.getElementById('headerBadge');
+            
+            if (unreadCount > 0) {
+                // ヘッダーバッジの更新
+                if (badge) {
+                    badge.textContent = unreadCount > 99 ? '99+' : unreadCount;
+                    badge.classList.remove('hidden');
+                }
+                // タブタイトルの更新
+                document.title = `(${unreadCount}) 寝落ち報告`;
+                
+                // ファビコンの動的生成（赤い丸に数字）
+                const canvas = document.createElement('canvas');
+                canvas.width = 32;
+                canvas.height = 32;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ef4444'; // Tailwind red-500
+                ctx.beginPath();
+                ctx.arc(16, 16, 14, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 16px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(unreadCount > 9 ? '9+' : unreadCount, 16, 18);
+                
+                let link = document.querySelector("link[rel*='icon']");
+                if (!link) {
+                    link = document.createElement('link');
+                    link.type = 'image/x-icon';
+                    link.rel = 'shortcut icon';
+                    document.getElementsByTagName('head')[0].appendChild(link);
+                }
+                link.href = canvas.toDataURL('image/png');
+            } else {
+                // バッジを隠す
+                if (badge) {
+                    badge.classList.add('hidden');
+                }
+                // タイトルを戻す
+                document.title = '寝落ち報告';
+                // ファビコンをクリア（空の透明アイコン）
+                let link = document.querySelector("link[rel*='icon']");
+                if (link) {
+                    link.href = 'data:image/x-icon;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+                }
+            }
+        }
+
+        function toggleAutoSync() {
+            const toggle = document.getElementById('autoSyncToggle');
+            const indicator = document.getElementById('autoSyncIndicator');
+            if (toggle && toggle.checked) {
+                indicator.classList.remove('bg-slate-500');
+                indicator.classList.add('bg-emerald-400', 'animate-pulse');
+                startAutoSync();
+                fetchCSVData(true);
+            } else {
+                indicator.classList.remove('bg-emerald-400', 'animate-pulse');
+                indicator.classList.add('bg-slate-500');
+                stopAutoSync();
+            }
+        }
+
+        function startAutoSync() {
+            stopAutoSync();
+            autoSyncTimer = setInterval(() => {
+                const toggle = document.getElementById('autoSyncToggle');
+                if (toggle && toggle.checked) {
+                    fetchCSVData(true);
+                }
+            }, AUTO_SYNC_INTERVAL_MS);
+        }
+
+        function stopAutoSync() {
+            if (autoSyncTimer) {
+                clearInterval(autoSyncTimer);
+                autoSyncTimer = null;
+            }
+        }
+
+        async function fetchCSVData(isBackground = false) {
+            const refreshIcon = document.getElementById('refreshIcon');
+            if (!isBackground && refreshIcon) {
+                refreshIcon.classList.add('animate-spin');
+                showStatus('loading', 'スプレッドシートから最新データを取得しています...');
+            }
+
+            try {
+                const response = await fetch(CSV_URL, { method: 'GET', cache: 'no-store' });
+                if (!response.ok) throw new Error(`HTTPエラー (${response.status})`);
+
+                const csvText = await response.text();
+
+                Papa.parse(csvText, {
+                    skipEmptyLines: false,
+                    complete: function(results) {
+                        processParsedData(results.data, isBackground);
+                    },
+                    error: function(err) {
+                        if (!isBackground) showStatus('error', `CSVの解析中にエラーが発生しました: ${err.message}`);
+                    }
+                });
+            } catch (error) {
+                console.error('Fetch error:', error);
+                if (!isBackground) showStatus('error', `データの取得に失敗しました。ネットワーク接続またはシートの公開設定を確認してください。（${error.message}）`);
+            } finally {
+                if (!isBackground && refreshIcon) {
+                    setTimeout(() => { refreshIcon.classList.remove('animate-spin'); }, 300);
+                }
+            }
+        }
+
+        function processParsedData(rows, isBackground = false) {
+            const copyBtn = document.getElementById('copyBtn');
+            const outputText = document.getElementById('outputText');
+            const recordCountEl = document.getElementById('recordCount');
+
+            if (!rows || rows.length <= 2) {
+                if (!isBackground) {
+                    showStatus('error', '表示可能なデータが見つかりませんでした。');
+                    recordCountEl.textContent = '0件';
+                }
+                return;
+            }
+
+            const validRows = rows.slice(2).filter(row => {
+                if (!row || row.length < 3) return false;
+                const person = (row[1] || '').trim();
+                const reportNum = (row[2] || '').trim();
+                return person !== '' || reportNum !== '';
+            });
+
+            if (validRows.length === 0) {
+                if (!isBackground) {
+                    showStatus('error', '有効なデータ行が見つかりませんでした。');
+                    recordCountEl.textContent = '0件';
+                }
+                return;
+            }
+
+            const groupedMap = new Map();
+            validRows.forEach((row, idx) => {
+                const rawReportNum = (row[2] || '').trim();
+                const person = (row[1] || '').trim();
+                
+                let normalizedReportLabel = rawReportNum;
+                if (normalizedReportLabel) {
+                    if (!normalizedReportLabel.startsWith('第')) normalizedReportLabel = '第' + normalizedReportLabel;
+                    if (!normalizedReportLabel.endsWith('報')) normalizedReportLabel = normalizedReportLabel + '報';
+                }
+
+                const groupKey = (normalizedReportLabel && person) ? `${normalizedReportLabel}__${person}` : `__unnumbered_${idx}`;
+                const situation = (row[5] || '').trim();
+
+                if (!groupedMap.has(groupKey)) {
+                    groupedMap.set(groupKey, {
+                        groupKey: groupKey,
+                        reportLabel: normalizedReportLabel || '第XX報',
+                        hasReportNum: Boolean(normalizedReportLabel),
+                        person: person || '不明',
+                        dateStr: (row[3] || 'XXXX年XX月XX日').trim(),
+                        place: (row[4] || '不明').trim(),
+                        timeStr: (row[6] || 'XX:XX').trim(),
+                        situations: situation ? [situation] : []
+                    });
+                } else {
+                    const existing = groupedMap.get(groupKey);
+                    if (situation) existing.situations.push(situation);
+                }
+            });
+
+            const newRecords = Array.from(groupedMap.values()).reverse();
+            const newSignature = JSON.stringify(newRecords);
+
+            if (isBackground && newSignature === lastDataSignature) return;
+
+            const hadPreviousData = lastDataSignature !== '';
+            const prevTopKey = parsedRecords.length > 0 ? parsedRecords[0].groupKey : null;
+            const prevSelectedKey = parsedRecords[selectedRecordIndex] ? parsedRecords[selectedRecordIndex].groupKey : null;
+
+            lastDataSignature = newSignature;
+            parsedRecords = newRecords;
+
+            copyBtn.disabled = false;
+            outputText.removeAttribute('readonly');
+            recordCountEl.textContent = `全 ${parsedRecords.length} 件`;
+            showStatus('none');
+
+            let targetIndex = 0;
+            const isNewReportAdded = hadPreviousData && parsedRecords[0].groupKey !== prevTopKey;
+
+            if (isNewReportAdded) {
+                targetIndex = 0;
+                setNowPublishDateTime(false);
+                showToast(`新しい報告（${parsedRecords[0].reportLabel}）を受信しました！`);
+                
+                // 未読カウントの増加とバッジの更新
+                unreadCount++;
+                updateNotificationBadge();
+
+                // プッシュ通知の発火（ページが非アクティブな場合、またはバックグラウンド更新時）
+                if (hasNotificationPermission && (document.hidden || isBackground)) {
+                    const rec = parsedRecords[0];
+                    new Notification(`【寝落ち報告】${rec.reportLabel}`, {
+                        body: `寝落ちした人: ${rec.person}\n場所: ${rec.place}\n状況: ${rec.situations[0] || '現在寝落ち中'}`,
+                        icon: 'https://cdn-icons-png.flaticon.com/512/3256/3256013.png' // ダミーアイコン（必要に応じて変更）
+                    });
+                }
+            } else if (hadPreviousData && prevSelectedKey) {
+                const foundIdx = parsedRecords.findIndex(r => r.groupKey === prevSelectedKey);
+                targetIndex = foundIdx !== -1 ? foundIdx : 0;
+                if (isBackground) showToast('新しい証言・更新を反映しました！');
+            }
+
+            selectedRecordIndex = targetIndex;
+            renderReportList();
+            generateFormattedText(parsedRecords[selectedRecordIndex]);
+        }
+
+        function renderReportList() {
+            const reportListEl = document.getElementById('reportList');
+            if (!reportListEl) return;
+
+            reportListEl.innerHTML = '';
+            parsedRecords.forEach((record, index) => {
+                const isSelected = index === selectedRecordIndex;
+                const displayReportNum = record.hasReportNum ? record.reportLabel : `記録 #${parsedRecords.length - index}`;
+                const isLatest = index === 0;
+                const situationCount = record.situations.length;
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.onclick = () => selectReport(index);
+                btn.className = isSelected
+                    ? 'w-full text-left p-3 rounded-xl bg-indigo-600/20 border border-indigo-500/80 shadow-sm transition-all cursor-pointer'
+                    : 'w-full text-left p-3 rounded-xl bg-slate-900/60 hover:bg-slate-800/90 border border-slate-700/60 hover:border-slate-600 transition-all cursor-pointer';
+
+                btn.innerHTML = `
+                    <div class="flex items-center justify-between gap-1.5 mb-1">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            ${isLatest ? '<span class="px-1.5 py-0.5 text-[10px] font-bold bg-indigo-500 text-white rounded shrink-0">最新</span>' : ''}
+                            <span class="text-sm font-bold ${isSelected ? 'text-indigo-300' : 'text-slate-200'} truncate">${escapeHtml(displayReportNum)}</span>
+                        </div>
+                        ${situationCount > 1 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 shrink-0">${situationCount}件の証言</span>` : ''}
+                    </div>
+                    <div class="text-xs font-medium text-slate-300 truncate">${escapeHtml(record.person)}</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5 truncate">${escapeHtml(record.dateStr)} ${escapeHtml(record.timeStr)}</div>
+                `;
+                reportListEl.appendChild(btn);
+            });
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        }
+
+        function selectReport(index) {
+            if (isNaN(index) || !parsedRecords[index]) return;
+            selectedRecordIndex = index;
+            renderReportList();
+            generateFormattedText(parsedRecords[selectedRecordIndex]);
+            
+            // 報告を選択（閲覧）したら未読カウントをリセット
+            if (unreadCount > 0) {
+                unreadCount = 0;
+                updateNotificationBadge();
+            }
+        }
+
+        function showStatus(type, message = '') {
+            const statusBox = document.getElementById('statusBox');
+            if (!statusBox) return;
+
+            if (type === 'none') {
+                statusBox.classList.add('hidden');
+                statusBox.innerHTML = '';
+                return;
+            }
+
+            statusBox.classList.remove('hidden');
+            if (type === 'loading') {
+                statusBox.className = 'mb-5 p-4 rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 text-sm flex items-center gap-3';
+                statusBox.innerHTML = `
+                    <svg class="w-5 h-5 animate-spin text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span>${escapeHtml(message)}</span>
+                `;
+            } else if (type === 'error') {
+                statusBox.className = 'mb-5 p-4 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-300 text-sm flex items-center gap-3';
+                statusBox.innerHTML = `
+                    <svg class="w-5 h-5 text-rose-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <span>${escapeHtml(message)}</span>
+                `;
+            }
+        }
+
+        function setNowPublishDateTime(shouldUpdateText = true) {
+            const now = new Date();
+            const yyyy = now.getFullYear();
+            const mm = String(now.getMonth() + 1).padStart(2, '0');
+            const dd = String(now.getDate()).padStart(2, '0');
+            const hh = String(now.getHours()).padStart(2, '0');
+            const min = String(now.getMinutes()).padStart(2, '0');
+
+            const dateInput = document.getElementById('publishDate');
+            const timeInput = document.getElementById('publishTime');
+            if (dateInput) dateInput.value = `${yyyy}-${mm}-${dd}`;
+            if (timeInput) timeInput.value = `${hh}:${min}`;
+
+            if (shouldUpdateText) updateCurrentOutput();
+        }
+
+        function syncRecordPublishDateTime() {
+            if (isNaN(selectedRecordIndex) || !parsedRecords[selectedRecordIndex]) return;
+
+            const record = parsedRecords[selectedRecordIndex];
+            const dateMatch = record.dateStr.match(/(\d{4})[年\/\-](\d{1,2})[月\/\-](\d{1,2})/);
+            if (dateMatch) {
+                const yyyy = dateMatch[1];
+                const mm = dateMatch[2].padStart(2, '0');
+                const dd = dateMatch[3].padStart(2, '0');
+                document.getElementById('publishDate').value = `${yyyy}-${mm}-${dd}`;
+            }
+
+            const timeMatch = record.timeStr.match(/(\d{1,2}):(\d{2})/);
+            if (timeMatch) {
+                const hh = timeMatch[1].padStart(2, '0');
+                const min = timeMatch[2].padStart(2, '0');
+                document.getElementById('publishTime').value = `${hh}:${min}`;
+            }
+
+            updateCurrentOutput();
+        }
+
+        function updateCurrentOutput() {
+            if (!isNaN(selectedRecordIndex) && parsedRecords[selectedRecordIndex]) {
+                generateFormattedText(parsedRecords[selectedRecordIndex]);
+            }
+        }
+
+        function generateFormattedText(record) {
+            if (!record) return;
+
+            const pubDateVal = document.getElementById('publishDate')?.value || '';
+            const pubTimeVal = document.getElementById('publishTime')?.value || '';
+
+            let formattedPubDate = 'XXXX年XX月XX日';
+            if (pubDateVal) {
+                const [y, m, d] = pubDateVal.split('-');
+                if (y && m && d) formattedPubDate = `${y}年${m}月${d}日`;
+            }
+            const formattedPubTime = pubTimeVal || 'XX:XX';
+
+            let recordDateFormatted = record.dateStr;
+            const recDateMatch = recordDateFormatted.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+            if (recDateMatch) {
+                recordDateFormatted = `${recDateMatch[1]}年${recDateMatch[2].padStart(2, '0')}月${recDateMatch[3].padStart(2, '0')}日`;
+            }
+
+            let recordTimeFormatted = record.timeStr;
+            const recTimeMatch = recordTimeFormatted.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+            if (recTimeMatch) {
+                recordTimeFormatted = `${recTimeMatch[1].padStart(2, '0')}:${recTimeMatch[2]}`;
+            }
+
+            const lines = [
+                `【通話寝落ちに関する情報　${record.reportLabel}（${formattedPubDate} ${formattedPubTime}発表）】`,
+                `${recordDateFormatted} ${recordTimeFormatted}ごろ、通話で寝落ちが確認されました。`,
+                ``,
+                `寝落ちした人: ${record.person}`,
+                `場所: ${record.place}`,
+                ``,
+                `■ 現場の状況`
+            ];
+
+            if (record.situations.length > 0) {
+                const situationsFormatted = record.situations.map(s => `「${s}」`).join('\n');
+                lines.push(situationsFormatted);
+            } else {
+                lines.push(`現在寝落ち中`);
+            }
+
+            const outputEl = document.getElementById('outputText');
+            if (outputEl) {
+                outputEl.value = lines.join('\n');
+            }
+        }
+
+        function copyToClipboard() {
+            const outputEl = document.getElementById('outputText');
+            if (!outputEl || !outputEl.value) return;
+
+            outputEl.select();
+            outputEl.setSelectionRange(0, 99999);
+
+            try {
+                const successful = document.execCommand('copy');
+                if (successful) {
+                    showToast('クリップボードにコピーしました！');
+                    const copyBtnText = document.getElementById('copyBtnText');
+                    if (copyBtnText) {
+                        copyBtnText.textContent = 'コピーしました！';
+                        setTimeout(() => {
+                            copyBtnText.textContent = 'テキストをコピー';
+                        }, 2000);
+                    }
+                } else {
+                    showToast('コピーに失敗しました。手動で選択してコピーしてください。');
+                }
+            } catch (err) {
+                console.error('Copy failed:', err);
+                showToast('コピーに失敗しました。');
+            }
+
+            window.getSelection()?.removeAllRanges();
+        }
+
+        let toastTimeout = null;
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            const toastText = document.getElementById('toastText');
+            if (!toast || !toastText) return;
+
+            toastText.textContent = message;
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            toast.classList.add('translate-y-0', 'opacity-100');
+
+            if (toastTimeout) clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toast.classList.remove('translate-y-0', 'opacity-100');
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
