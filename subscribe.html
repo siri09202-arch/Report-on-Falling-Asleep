@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>通知設定 | 寝落ち報告</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 40px auto; padding: 20px; background:#0f172a; color:#f8fafc; }
+    .card { background:#1e293b; border:1px solid #334155; border-radius:16px; padding:24px; }
+    input,button { width:100%; box-sizing:border-box; border-radius:10px; padding:12px; margin-top:12px; }
+    input { border:1px solid #475569; background:#0f172a; color:white; }
+    button { border:0; background:#4f46e5; color:white; font-weight:700; cursor:pointer; }
+    button:disabled { opacity:.6; cursor:not-allowed; }
+    #status { margin-top:16px; color:#cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>通知設定</h1>
+    <p>ブラウザを閉じていても新しい寝落ち報告を通知します。</p>
+    <label for="workerUrl">Cloudflare Worker URL</label>
+    <input id="workerUrl" placeholder="https://report-on-falling-asleep-push.example.workers.dev">
+    <button id="enableBtn">通知を有効にする</button>
+    <button id="disableBtn">通知を解除する</button>
+    <div id="status">通知状態を確認しています...</div>
+  </div>
+
+  <script>
+    const workerInput = document.getElementById('workerUrl');
+    const enableBtn = document.getElementById('enableBtn');
+    const disableBtn = document.getElementById('disableBtn');
+    const statusEl = document.getElementById('status');
+
+    const queryWorker = new URLSearchParams(location.search).get('worker');
+    workerInput.value = queryWorker || localStorage.getItem('pushWorkerUrl') || '';
+
+    function workerUrl() { return workerInput.value.trim().replace(/\/$/, ''); }
+
+    function base64UrlToUint8Array(base64Url) {
+      const padding = '='.repeat((4 - base64Url.length % 4) % 4);
+      const base64 = (base64Url + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64);
+      return Uint8Array.from([...raw].map(char => char.charCodeAt(0)));
+    }
+
+    async function getSubscription() {
+      if (!('serviceWorker' in navigator)) return null;
+      const registration = await navigator.serviceWorker.ready;
+      return registration.pushManager.getSubscription();
+    }
+
+    async function updateStatus() {
+      if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+        statusEl.textContent = 'このブラウザはWeb Push通知に対応していません。';
+        enableBtn.disabled = true;
+        disableBtn.disabled = true;
+        return;
+      }
+      const subscription = await getSubscription();
+      if (Notification.permission === 'granted' && subscription) {
+        statusEl.textContent = '通知は有効です。ブラウザを閉じても通知されます。';
+        disableBtn.disabled = false;
+      } else {
+        statusEl.textContent = '通知は無効です。';
+        disableBtn.disabled = true;
+      }
+    }
+
+    enableBtn.addEventListener('click', async () => {
+      try {
+        const baseUrl = workerUrl();
+        if (!baseUrl) throw new Error('Worker URLを入力してください。');
+        localStorage.setItem('pushWorkerUrl', baseUrl);
+
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') throw new Error('通知が許可されませんでした。');
+
+        const registration = await navigator.serviceWorker.register('./sw.js');
+        await navigator.serviceWorker.ready;
+
+        let subscription = await registration.pushManager.getSubscription();
+        if (!subscription) {
+          const keyResponse = await fetch(`${baseUrl}/vapid-public-key`);
+          const keyData = await keyResponse.json();
+          if (!keyData.publicKey) throw new Error('WorkerのVAPID公開鍵が設定されていません。');
+          subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: base64UrlToUint8Array(keyData.publicKey),
+          });
+        }
+
+        const response = await fetch(`${baseUrl}/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subscription: subscription.toJSON() }),
+        });
+        if (!response.ok) throw new Error('購読情報の登録に失敗しました。');
+
+        statusEl.textContent = '通知を有効にしました。ブラウザを閉じても通知されます。';
+        disableBtn.disabled = false;
+      } catch (error) {
+        statusEl.textContent = error.message;
+      }
+    });
+
+    disableBtn.addEventListener('click', async () => {
+      try {
+        const baseUrl = workerUrl();
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          if (baseUrl) {
+            await fetch(`${baseUrl}/unsubscribe`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ subscription: subscription.toJSON() }),
+            });
+          }
+          await subscription.unsubscribe();
+        }
+        statusEl.textContent = '通知を解除しました。';
+        disableBtn.disabled = true;
+      } catch (error) { statusEl.textContent = error.message; }
+    });
+
+    updateStatus();
+  </script>
+</body>
+</html>

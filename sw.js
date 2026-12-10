@@ -1,44 +1,39 @@
 const APP_URL = new URL('./index.html', self.location).href;
 
-self.addEventListener('install', () => {
-  self.skipWaiting();
-});
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
-self.addEventListener('activate', event => {
-  event.waitUntil(self.clients.claim());
-});
-
-// Supports Web Push messages when a push service and server-side sender are configured.
 self.addEventListener('push', event => {
   let payload = {};
-  try {
-    payload = event.data ? event.data.json() : {};
-  } catch (error) {
-    payload = { body: event.data ? event.data.text() : '' };
-  }
+  try { payload = event.data ? event.data.json() : {}; }
+  catch (error) { payload = { body: event.data ? event.data.text() : '' }; }
 
-  const title = payload.title || '寝落ち報告';
+  const reportTag = payload.tag || 'new-report';
   const options = {
     body: payload.body || '新しい寝落ち報告があります。',
     icon: './icon.svg',
     badge: './icon.svg',
-    tag: payload.tag || 'new-report',
+    tag: reportTag,
     renotify: true,
-    data: { url: payload.url || APP_URL }
+    data: { url: payload.url || APP_URL },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil((async () => {
+    await self.registration.showNotification(payload.title || '寝落ち報告', options);
+    if ('setAppBadge' in navigator) await navigator.setAppBadge(1).catch(() => {});
+  })());
 });
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const targetUrl = new URL(event.notification.data?.url || APP_URL, self.location.origin).href;
+  if ('clearAppBadge' in navigator) navigator.clearAppBadge().catch(() => {});
 
+  const targetUrl = new URL(event.notification.data?.url || APP_URL, self.location.origin).href;
   event.waitUntil((async () => {
-    const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of windowClients) {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) {
       if (client.url === targetUrl && 'focus' in client) return client.focus();
     }
-    if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+    return self.clients.openWindow(targetUrl);
   })());
 });

@@ -1,0 +1,16 @@
+name = "report-on-falling-asleep-push"
+main = "worker.js"
+compatibility_date = "2026-12-10"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[kv_namespaces]]
+binding = "PUSH_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[vars]
+CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTwm6eIQOKMElAznn3Zz4agHGiM5ywWJCFZILbsVdZI_XRvSuM-sSW8uX_6ECschnd7UgaWw31GDbxp/pub?output=csv"
+VAPID_SUBJECT = "mailto:admin@example.com"
+APP_URL = "https://siri09202-arch.github.io/Report-on-Falling-Asleep/"
